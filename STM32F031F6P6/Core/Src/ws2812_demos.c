@@ -72,8 +72,8 @@ void ws2812_demos_tick(ws2812_handleTypeDef *ws2812, uint8_t reset) {
     case WS2812_DEMO_LINE:
         if (now >= next_led) {
             //zeroLedValues(ws2812);
-        	uint16_t rand = get_random(30, 50);
-            setLedValues(ws2812, line_led, rand+50, rand+50, 5);
+        	uint16_t rand = get_random(30, 55);
+            setLedValues(ws2812, line_led, rand+200, rand+5, 0);
             ++line_led;
             ++line_count;
             if (line_count % 64 == 0)

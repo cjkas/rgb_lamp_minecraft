@@ -2642,30 +2642,30 @@ void ws2812_demos_tick(ws2812_handleTypeDef *ws2812, uint8_t reset) {
  8000fbe:	429a      	cmp	r2, r3
  8000fc0:	d346      	bcc.n	8001050 <ws2812_demos_tick+0xb4>
             //zeroLedValues(ws2812);
-        	uint16_t rand = get_random(30, 50);
+        	uint16_t rand = get_random(30, 55);
  8000fc2:	250a      	movs	r5, #10
  8000fc4:	197c      	adds	r4, r7, r5
- 8000fc6:	2132      	movs	r1, #50	@ 0x32
+ 8000fc6:	2137      	movs	r1, #55	@ 0x37
  8000fc8:	201e      	movs	r0, #30
  8000fca:	f000 f855 	bl	8001078 <get_random>
  8000fce:	0003      	movs	r3, r0
  8000fd0:	8023      	strh	r3, [r4, #0]
-            setLedValues(ws2812, line_led, rand+50, rand+50, 5);
+            setLedValues(ws2812, line_led, rand+200, rand+70, 0);
  8000fd2:	4b25      	ldr	r3, [pc, #148]	@ (8001068 <ws2812_demos_tick+0xcc>)
  8000fd4:	8819      	ldrh	r1, [r3, #0]
  8000fd6:	0028      	movs	r0, r5
  8000fd8:	183b      	adds	r3, r7, r0
  8000fda:	881b      	ldrh	r3, [r3, #0]
  8000fdc:	b2db      	uxtb	r3, r3
- 8000fde:	3332      	adds	r3, #50	@ 0x32
+ 8000fde:	3b38      	subs	r3, #56	@ 0x38
  8000fe0:	b2da      	uxtb	r2, r3
  8000fe2:	183b      	adds	r3, r7, r0
  8000fe4:	881b      	ldrh	r3, [r3, #0]
  8000fe6:	b2db      	uxtb	r3, r3
- 8000fe8:	3332      	adds	r3, #50	@ 0x32
+ 8000fe8:	3346      	adds	r3, #70	@ 0x46
  8000fea:	b2db      	uxtb	r3, r3
  8000fec:	6878      	ldr	r0, [r7, #4]
- 8000fee:	2405      	movs	r4, #5
+ 8000fee:	2400      	movs	r4, #0
  8000ff0:	9400      	str	r4, [sp, #0]
  8000ff2:	f7ff ff1e 	bl	8000e32 <setLedValues>
             ++line_led;
