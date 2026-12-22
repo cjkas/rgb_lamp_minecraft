@@ -21,6 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <stdio.h>
 #include "ws2812.h"
 #include "ws2812_demos.h"
 /* USER CODE END Includes */
@@ -93,7 +94,57 @@ void HAL_TIM_PWM_PulseFinishedCallback(TIM_HandleTypeDef *htim) {
     }
 
 }
-volatile uint8_t mode = 3;
+// Touch handling: the EXTI interrupt only sets touch_pending; the main loop
+// does all the work. Both are volatile globals so the debugger's Live
+// Expressions can watch them.
+volatile uint8_t touch_pending = 0; // 1 = a touch is waiting to be handled
+volatile uint8_t lamp_on = 0;       // 1 = LED rail on and animating
+static uint32_t next_ping = 0;      // next IP5306 keep-alive press (uwTick)
+
+// "Press" the IP5306 button: KEY is active low
+static void ip5306_key_press(uint32_t ms) {
+    HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_RESET);
+    HAL_Delay(ms);
+    HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_SET);
+}
+
+static void lamp_turn_on(void) {
+	printf("lamp_turn_on begin\n");
+    HAL_GPIO_WritePin(MOSFET_5V_GPIO_Port, MOSFET_5V_Pin, GPIO_PIN_RESET); // LED rail on
+    ip5306_key_press(333);                                                // single press: boost on
+    lamp_on = 1;
+    next_ping = uwTick + 20000;
+    ws2812_demos_tick(&ws2812, 1);
+	printf("lamp_turn_on end\n");
+}
+
+static void lamp_turn_off(void) {
+    // Send an all-black frame first: WS2812s keep their last colour while
+    // powered, and the IP5306 keeps 5V up while charging.
+    zeroLedValues(&ws2812);
+    HAL_Delay(5); // 8 LEDs * 30us + reset latch - DMA streams it in background
+    HAL_GPIO_WritePin(MOSFET_5V_GPIO_Port, MOSFET_5V_Pin, GPIO_PIN_SET);  // LED rail off
+    ip5306_key_press(200);                                                // double press: boost off
+    HAL_Delay(50);
+    ip5306_key_press(200);
+    lamp_on = 0;
+    HAL_Delay(200); // let the IP5306 settle before sleeping
+}
+
+// Enter STOP mode unless a touch is already waiting. Interrupts are masked
+// around the check so a touch can't slip in between the check and the WFI;
+// a pending interrupt still wakes WFI while masked, and its handler runs
+// once interrupts are re-enabled.
+static void lamp_sleep(void) {
+    HAL_SuspendTick();
+    __disable_irq();
+    if (!touch_pending) {
+        HAL_PWR_EnterSTOPMode(PWR_LOWPOWERREGULATOR_ON, PWR_SLEEPENTRY_WFI);
+        SystemClock_Config(); // STOP falls back to HSI 8 MHz: restore the 20 MHz PLL
+    }
+    HAL_ResumeTick();
+    __enable_irq();
+}
 /* USER CODE END 0 */
 
 /**
@@ -113,6 +164,7 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+  HAL_DBGMCU_EnableDBGStopMode(); // [DEBUG-ttp1] keep SWD alive in STOP - REMOVE after debugging (raises sleep current)
 
   /* USER CODE END Init */
 
@@ -136,70 +188,54 @@ int main(void)
   zeroLedValues(&ws2812);
   ws2812_demos_set(&ws2812, 1);
 
+  // Start in the same state as "off": IP5306 KEY released, LED rail switched off
+  HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(MOSFET_5V_GPIO_Port, MOSFET_5V_Pin, GPIO_PIN_SET);
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  uint32_t now = 0, next_tick = 1000, loop_count = 0, next_ping = 0;
-    while (1)
+  uint32_t now = 0, next_tick = 1000, loop_count = 0;
+  while (1)
   {
-
-	  if(mode == 1) {
-//		  HAL_GPIO_WritePin(EMBEDDED_LED_GPIO_Port, EMBEDDED_LED_Pin, GPIO_PIN_RESET);
-		  HAL_GPIO_WritePin(MOSFET_5V_GPIO_Port, MOSFET_5V_Pin, GPIO_PIN_RESET);
-
-		  HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_RESET);
-		  HAL_Delay(333);
-		  HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_SET);
-		  mode = 4;
-    	  next_ping = uwTick + 20000;
-    	  ws2812_demos_tick(&ws2812, 1);
-//		  printf("Set mode to 4 active\n");
-
-	  } else if (mode == 0) {
-//		  HAL_GPIO_WritePin(EMBEDDED_LED_GPIO_Port, EMBEDDED_LED_Pin, GPIO_PIN_SET);
-		  HAL_GPIO_WritePin(MOSFET_5V_GPIO_Port, MOSFET_5V_Pin, GPIO_PIN_SET);
-
-		  HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_RESET);
-		  HAL_Delay(200);
-		  HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_SET);
-		  HAL_Delay(50);
-		  HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_RESET);
-		  HAL_Delay(200);
-		  HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_SET);
-		  mode = 3;
-
-//		  printf("Set mode to 3 inactive\n");
-//		  printf("sleep\n");
-		  HAL_Delay(200);
-		  HAL_SuspendTick();
-		  HAL_PWR_EnterSTOPMode(PWR_LOWPOWERREGULATOR_ON, PWR_SLEEPENTRY_WFI);
-		  HAL_ResumeTick();
-		  SystemClock_Config();
-	  } else if ( mode == 4 ){
-	      if (uwTick >= next_ping) {
-			  HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_RESET);
-			  HAL_Delay(200);
-			  HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_SET);
-//			  printf("ping\n");
-	    	  next_ping = uwTick + 20000;
+	  if (touch_pending) { // a touch arrived (possibly during a sequence below)
+	      touch_pending = 0;
+	      if (lamp_on) {
+			  printf("lamp off\n");
+	          lamp_turn_off();
+	      } else {
+	    	  printf("lamp on\n");
+	          lamp_turn_on();
 	      }
-	      now = uwTick;
-
-	      if (!(now % 10)) { // Just call every 10th loop
-	          ws2812_demos_tick(&ws2812, 0);
-	      }
-
-
-	      if (now >= next_tick) {
-//	          printf("Tick %lu (count = %lu dma = %lu dat = %lu)\n", now / 1000, loop_count, ws2812.dma_cbs, ws2812.dat_cbs);
-	          loop_count = 0;
-	          next_tick = now + 1000;
-	      }
-
-	      ++loop_count;
-
 	  }
+
+	  if (!lamp_on) {
+		  printf("lamp sleep\n");
+	      lamp_sleep(); // returns after any TTP223 edge wakes the chip
+	      continue;
+	  }
+
+	  // Lamp on: keep the IP5306 awake and run the animation
+	  if (uwTick >= next_ping) {
+	      ip5306_key_press(200);
+//	      printf("ping\n");
+	      next_ping = uwTick + 20000;
+	  }
+	  now = uwTick;
+
+	  if (!(now % 10)) { // Just call every 10th loop
+	      ws2812_demos_tick(&ws2812, 0);
+	  }
+
+	  if (now >= next_tick) {
+//	      printf("Tick %lu (count = %lu dma = %lu dat = %lu)\n", now / 1000, loop_count, ws2812.dma_cbs, ws2812.dat_cbs);
+	      loop_count = 0;
+	      next_tick = now + 1000;
+	  }
+
+	  ++loop_count;
+
 
 
     /* USER CODE END WHILE */
@@ -411,21 +447,11 @@ static void MX_GPIO_Init(void)
 /* USER CODE BEGIN 4 */
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
-
-    if (GPIO_Pin == TSWITCH_Pin) {
-        if (HAL_GPIO_ReadPin(TSWITCH_GPIO_Port, TSWITCH_Pin) == GPIO_PIN_SET) {
-        	if( mode == 4 ){
-        		mode = 0;
-//        		printf("Set mode to 0 deactivate\n");
-        	} else if (mode ==3) {
-        		mode = 1;
-//        		printf("Set mode to 1 activate\n");
-        		HAL_ResumeTick();
-        		SystemClock_Config();
-//        		printf("Set mode to 1 activate\n");
-        	}
-        }
-
+    // Only record the touch (rising edge = finger down); the main loop acts on it.
+    // No clock or mode changes here, so it can't race the main loop.
+    if (GPIO_Pin == TSWITCH_Pin
+            && HAL_GPIO_ReadPin(TSWITCH_GPIO_Port, TSWITCH_Pin) == GPIO_PIN_SET) {
+        touch_pending = 1;
     }
 }
 

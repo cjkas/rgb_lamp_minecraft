@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minecraft lamp circuit</title>
+<meta name="claude:search" content="Reference sheet for a battery-powered block lamp: an STM32F031 drives eight WS2812 LEDs, switches their 5V rail with an SI2305 MOSFET and controls an IP5306 charger/boost chip through its KEY pin, with a TTP223 touch pad as the button. Shows the wiring diagram, the firmware mode state machine, KEY pulse timings, a pin table and known pitfalls. A hardware notes page, like a schematic with annotations.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#141416);--ink:light-dark(#17181c,#ececec);--soft:light-dark(#5b5e66,#a9acb4);--card:light-dark(#ffffff,#1d1e22);--stone:light-dark(#3a3b40,#26272c);--red:light-dark(#c62828,#ff5d52);--led:light-dark(#ffb84d,#ffc56b);--line:light-dark(#d9dadd,#34353b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+header{background:var(--stone);color:#f4f4f4}
+header .band{padding-block:clamp(20px,3vw,36px)}
+h1{font:600 clamp(32px,5vw,50px)/1.05 "Pixelify Sans",system-ui,sans-serif;margin:0 0 10px}
+header p{margin:0;max-width:70ch;color:#d6d7db}
+h2{font:600 clamp(22px,3vw,30px)/1.15 "IBM Plex Sans",system-ui,sans-serif;margin:0 0 14px}
+p{max-width:70ch}
+figure{margin:0}
+.dia{overflow-x:auto}
+svg{display:block;width:100%;height:auto;color:var(--ink);font-family:"IBM Plex Sans",system-ui,sans-serif}
+.dia svg.wide{min-width:640px}
+figcaption{color:var(--soft);font-size:14px;margin-top:10px;max-width:80ch}
+svg .b{fill:var(--card);stroke:currentColor;stroke-width:1.6}
+svg .dash{fill:var(--card);stroke:currentColor;stroke-width:1.4;stroke-dasharray:6 4}
+svg .w{fill:none;stroke:currentColor;stroke-width:1.6}
+svg .r{fill:none;stroke:var(--red);stroke-width:2.6}
+svg .rt{fill:var(--red)}
+svg .led{fill:var(--led);stroke:currentColor;stroke-width:1}
+svg text{fill:currentColor;font-size:13px}
+svg .t{font-size:15px;font-weight:600}
+svg .s{font-size:11.5px;fill:var(--soft)}
+svg .m{text-anchor:middle}
+svg .e{text-anchor:end}
+.alt{background:light-dark(#f3f3f4,#1a1b1f)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:24px}
+.panel{border:1px solid var(--line);border-radius:6px;padding:16px;background:var(--card)}
+.panel h3{margin:0 0 8px;font-size:17px}
+.panel.bad h3{color:var(--red)}
+.keys{display:grid;gap:14px;max-width:900px}
+.krow{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr);gap:12px;align-items:center}
+.krow b{display:block;font-size:15px}.krow span{color:var(--soft);font-size:14px}
+.track{display:flex;height:34px;border-left:1px solid var(--soft)}
+.track i{display:flex;align-items:center;justify-content:center;font-style:normal;font-size:13px}
+.track .lo{background:var(--red);color:#fff;border-radius:2px}
+.track .hi{border-top:2px solid var(--soft);align-self:flex-start;height:34px;color:var(--soft)}
+.scale{display:flex;justify-content:space-between;color:var(--soft);font-size:13px;margin-left:calc(13em + 12px)}
+@media(max-width:600px){.krow{grid-template-columns:1fr}.scale{margin-left:0}}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600}
+code{font:500 0.92em "IBM Plex Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+ol.notes{padding-left:1.3em;max-width:80ch}ol.notes li{margin-bottom:12px}
+ol.notes b{color:var(--red)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:16px;margin-top:8px}
+.facts div{border-top:3px solid var(--ink);padding-top:8px}
+.facts strong{display:block;font-size:24px;line-height:1.2}
+.facts span{color:var(--soft);font-size:14px}
+a{color:var(--red)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header><div class="band"><div class="in">
+<h1>Minecraft lamp circuit</h1>
+<p>The STM32 runs from the battery all the time. To light the lamp it turns on the IP5306 5V boost (KEY pin) and opens the SI2305 switch to the WS2812 LEDs. A TTP223 touch pad toggles on and off.</p>
+</div></div></header>
+
+<section class="band"><div class="in">
+<h2>Wiring</h2>
+<figure>
+<div class="dia">
+<svg class="wide" viewBox="0 0 960 560" role="img" aria-label="Wiring: USB and the Li-ion cell feed the IP5306; its 5V output goes through the SI2305 to the WS2812 LEDs. The STM32 drives the IP5306 KEY from PA5, the MOSFET gate from PA7 and the LED data from PA6, and reads the TTP223 on PB1.">
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path class="rt" d="M0 0L10 5L0 10z"/></marker>
+</defs>
+
+<!-- USB -->
+<rect class="b" x="20" y="40" width="130" height="50" rx="4"/>
+<text class="m" x="85" y="62">USB 5V in</text><text class="s m" x="85" y="80">charger</text>
+<path class="w" d="M150 65H218" marker-end="url(#a)"/>
+<text class="s m" x="185" y="57">charges</text>
+
+<!-- Cell -->
+<rect class="b" x="20" y="190" width="130" height="90" rx="4"/>
+<text class="t m" x="85" y="228">Li-ion cell</text><text class="s m" x="85" y="248">3.0–4.2 V</text>
+<path class="w" d="M152 240H218" marker-start="url(#a)" marker-end="url(#a)"/>
+<text class="s m" x="185" y="232">BAT</text>
+
+<!-- IP5306 -->
+<rect class="b" x="220" y="30" width="180" height="260" rx="4"/>
+<text class="t m" x="310" y="150">IP5306</text><text class="s m" x="310" y="170">charger + 5V boost</text>
+<text x="228" y="69">VIN</text><text x="228" y="244">BAT</text>
+<text class="e" x="392" y="84">VOUT</text><text class="e" x="392" y="204">KEY</text>
+
+<!-- 5V path -->
+<path class="r" d="M400 80H497" marker-end="url(#ar)"/>
+<text class="m" x="450" y="70" style="fill:var(--red)">5V</text>
+<rect class="b" x="500" y="45" width="130" height="75" rx="4"/>
+<text class="t m" x="565" y="78">SI2305</text><text class="s m" x="565" y="96">P-MOSFET switch</text>
+<text x="507" y="84">S</text><text class="e" x="623" y="84">D</text><text class="m" x="565" y="115">G</text>
+<path class="r" d="M630 80H737" marker-end="url(#ar)"/>
+<text class="m" x="685" y="70" style="fill:var(--red)">5V LED rail</text>
+
+<!-- LEDs -->
+<rect class="b" x="740" y="40" width="200" height="160" rx="4"/>
+<text class="t m" x="850" y="66">WS2812 × 8</text>
+<text x="748" y="84">VDD</text><text x="748" y="154">DIN</text>
+<g id="leds"></g>
+<text class="s m" x="850" y="186">holds last colour while powered</text>
+
+<!-- STM32 -->
+<rect class="b" x="380" y="330" width="280" height="200" rx="4"/>
+<text class="t m" x="520" y="420">STM32F031F6P6</text>
+<text class="s m" x="520" y="440">20 MHz · STOP mode when off</text>
+<text class="s m" x="520" y="505">PA9/PA10 UART · PA13/PA14 SWD</text>
+<text class="m" x="440" y="350">PA5</text><text class="m" x="565" y="350">PA7</text>
+<text class="e" x="652" y="384">PA6</text>
+<text x="388" y="357">VDD</text><text x="388" y="475">PB1</text>
+
+<path class="w" d="M440 330V200H403" marker-end="url(#a)"/>
+<text x="448" y="262">KEY pulses</text><text class="s" x="448" y="280">low = pressed</text>
+<path class="w" d="M565 330V123" marker-end="url(#a)"/>
+<text x="573" y="230">gate</text><text class="s" x="573" y="248">low = LEDs on</text>
+<path class="w" d="M660 380H700V150H737" marker-end="url(#a)"/>
+<text x="708" y="262">LED data</text><text class="s" x="708" y="280">TIM3 PWM + DMA</text>
+
+<!-- 3.3V + touch -->
+<rect class="dash" x="170" y="322" width="160" height="62" rx="4"/>
+<text class="m" x="250" y="348">3.3 V regulator</text><text class="s m" x="250" y="367">assumed, check board</text>
+<path class="w" d="M60 280V353H167" marker-end="url(#a)"/>
+<text class="s" x="66" y="320">VBAT</text>
+<path class="w" d="M330 353H377" marker-end="url(#a)"/>
+<path class="w" d="M250 384V437" marker-end="url(#a)"/>
+<text class="s" x="256" y="416">3.3 V</text>
+<rect class="b" x="170" y="440" width="160" height="62" rx="4"/>
+<text class="t m" x="250" y="466">TTP223</text><text class="s m" x="250" y="486">touch pad, high = touched</text>
+<path class="w" d="M330 471H377" marker-end="url(#a)"/>
+<text class="s m" x="354" y="462">touch</text>
+
+<text class="s" x="20" y="548">All grounds joined. Red = switched 5V power path.</text>
+</svg>
+</div>
+<figcaption>Power flows left to right in red: USB charges the cell through the IP5306, whose 5V output reaches the LEDs only through the SI2305. The STM32 controls all three switches: KEY (boost on/off), gate (LED rail) and LED data. The 3.3V supply for the STM32 and TTP223 isn't set in firmware, so it is drawn dashed: confirm it on your board.</figcaption>
+</figure>
+</div></section>
+
+<section class="band alt"><div class="in">
+<h2>What the firmware does on each touch</h2>
+<figure>
+<div class="dia">
+<svg class="wide" viewBox="0 0 960 230" role="img" aria-label="Lamp cycle: sleep, a touch runs lamp_turn_on, then the lamp stays on and animates; the next touch runs lamp_turn_off, then lamp_sleep enters STOP.">
+<g id="modes"></g>
+<path class="w" d="M212 80H261" marker-end="url(#a2)"/><text class="s m" x="236" y="70">touch</text>
+<path class="w" d="M455 80H504" marker-end="url(#a2)"/><text class="s m" x="480" y="70">done</text>
+<path class="w" d="M698 80H747" marker-end="url(#a2)"/><text class="s m" x="722" y="70">touch</text>
+<path class="w" d="M845 132V200H115V134" marker-end="url(#a2)"/>
+<text class="s m" x="480" y="192">lamp_sleep(): STOP unless touch_pending</text>
+<defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+</svg>
+</div>
+<figcaption>The touch interrupt (<code>HAL_GPIO_EXTI_Callback</code>, PB1 rising edge) only sets <code>touch_pending</code>. The main loop in <code>main.c</code> toggles <code>lamp_on</code>; a touch during a sequence waits and is handled when it finishes. The black frame (red) is what makes "off" work while charging. At power-up the lamp starts in Sleep.</figcaption>
+</figure>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>IP5306 KEY pulses</h2>
+<p>The IP5306 has no enable pin, so the STM32 "presses" its button by pulling PA5 low.</p>
+<div class="keys" id="keys"></div>
+<div class="scale" style="max-width:900px"><span>0 ms</span><span>250 ms</span><span>500 ms</span></div>
+</div></section>
+
+<section class="band alt"><div class="in">
+<h2>Pins</h2>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>Pin</th><th>Name in code</th><th>Mode</th><th>Goes to</th></tr></thead>
+<tbody id="pins"></tbody>
+</table>
+</div>
+<div class="facts">
+<div><strong>20 MHz</strong><span>SYSCLK: HSI/2 × 5 PLL</span></div>
+<div><strong>1.25 µs</strong><span>WS2812 bit: TIM3 period 25 counts. 0 = 6 counts, 1 = 12</span></div>
+<div><strong>30 µs</strong><span>One LED (24 bits) per DMA half-buffer</span></div>
+<div><strong>0 µA</strong><span>Measured sleep current on battery (below meter range)</span></div>
+</div>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>Things that will bite you again</h2>
+<ol class="notes">
+<li><b>While charging, the IP5306 ignores "off".</b> With USB connected its VOUT stays at 5V and the double press does nothing. That is why mode 0 first sends an all-black frame (<code>zeroLedValues</code> + 5 ms) before cutting the rail.</li>
+<li><b>WS2812s remember their last colour.</b> They stay lit as long as they have 5V, even when the STM32 stops sending data. Never rely on stopping the data line to turn them off.</li>
+<li><b>The SI2305 doesn't fully turn off from a 3.3V pin.</b> Its source sits at 5V, so PA7 high gives Vgs = −1.7V and it still conducts. On battery this hides behind the boost turning off; while charging the black LEDs still draw about 1 mA each from the charger. Fix below.</li>
+<li><b>The IP5306 switches itself off under light load.</b> Below about 45 mA for about 32 s it shuts the boost down, so mode 4 sends a 200 ms KEY ping every 20 s to keep it awake.</li>
+<li><b>After STOP mode the clock must be rebuilt.</b> STOP stops the PLL. <code>lamp_sleep()</code> calls <code>SystemClock_Config()</code> right after waking, otherwise the LED timing (and UART) would be wrong.</li>
+<li><b>Keep the touch interrupt tiny, and sleep atomically.</b> The old code changed modes and the clock inside the interrupt, and a touch in the 200 ms before sleep was lost (lamp stuck, <code>mode</code> at 1). Now the interrupt only sets a flag, and <code>lamp_sleep()</code> checks it with interrupts masked before entering STOP; a masked interrupt still wakes WFI.</li>
+<li><b>PA0–PA7 are not 5V tolerant.</b> Don't pull PA7 up to 5V to switch the MOSFET; use the transistor below.</li>
+</ol>
+</div></section>
+
+<section class="band alt"><div class="in">
+<h2>Optional fix: drive the gate with a 2N7002</h2>
+<div class="two">
+<div class="panel bad">
+<h3>Now: PA7 straight to the gate</h3>
+<svg viewBox="0 0 400 220" role="img" aria-label="Current wiring: PA7 drives the SI2305 gate directly; 3.3V high against a 5V source leaves the MOSFET on.">
+<path class="r" d="M20 60H150"/><text x="20" y="48" style="fill:var(--red)">5V</text>
+<rect class="b" x="150" y="30" width="100" height="60" rx="4"/><text class="t m" x="200" y="65">SI2305</text>
+<path class="r" d="M250 60H380"/><text class="e" x="380" y="48">LEDs</text>
+<path class="w" d="M200 170V93" marker-end="url(#a)"/>
+<rect class="b" x="150" y="170" width="100" height="36" rx="4"/><text class="m" x="200" y="193">PA7</text>
+<text x="215" y="125">high = 3.3 V</text>
+<text x="215" y="143">Vgs = −1.7 V</text>
+<text x="215" y="161" style="fill:var(--red)">still conducts</text>
+</svg>
+</div>
+<div class="panel">
+<h3>Fix: N-MOSFET pulls the gate down</h3>
+<svg viewBox="0 0 400 220" role="img" aria-label="Fix: a 10k resistor holds the SI2305 gate at 5V (off); a 2N7002 driven from PA7 through 100 ohms pulls the gate to ground (on).">
+<path class="r" d="M20 60H150"/><text x="20" y="48" style="fill:var(--red)">5V</text>
+<rect class="b" x="150" y="30" width="100" height="60" rx="4"/><text class="t m" x="200" y="65">SI2305</text>
+<path class="r" d="M250 60H380"/><text class="e" x="380" y="48">LEDs</text>
+<path class="w" d="M200 90V130M200 110H120V60"/>
+<rect class="b" x="112" y="70" width="16" height="28"/><text class="e" x="106" y="90">10k</text>
+<circle cx="200" cy="110" r="3" fill="currentColor"/><circle cx="120" cy="60" r="3" fill="currentColor"/>
+<rect class="b" x="150" y="130" width="100" height="40" rx="4"/><text class="m" x="200" y="155">2N7002</text>
+<rect class="b" x="20" y="135" width="64" height="30" rx="4"/><text class="m" x="52" y="155">PA7</text>
+<path class="w" d="M84 150H147" marker-end="url(#a)"/><text class="s m" x="116" y="142">100 Ω</text>
+<path class="w" d="M200 170V188"/><text class="s m" x="200" y="204">GND</text>
+<text x="262" y="140">PA7 high = on</text>
+<text x="262" y="158">PA7 low = off</text>
+</svg>
+</div>
+</div>
+<p>The logic flips with this fix: swap <code>GPIO_PIN_SET</code> and <code>GPIO_PIN_RESET</code> for <code>MOSFET_5V_Pin</code> in <code>lamp_turn_on()</code>, <code>lamp_turn_off()</code> and the start-up code in <code>USER CODE BEGIN 2</code>.</p>
+<p>Code: <code>Core/Src/main.c</code> (touch handling, sleep, KEY pulses), <code>Core/Src/ws2812.c</code> (DMA driver), <code>Core/Src/ws2812_demos.c</code> (animation: one LED changes every 10 ms to a random warm colour).</p>
+</div></section>
+
+<script>
+{
+const $=i=>document.getElementById(i);
+$('leds').innerHTML=Array.from({length:8},(_,i)=>`<rect class="led" x="${760+i*22}" y="108" width="16" height="16" rx="2"/>`).join('');
+
+const modes=[
+ ['Sleep',['STOP mode','LED rail off','waits for touch']],
+ ['lamp_turn_on()',['PA7 low: rail on','KEY 333 ms: boost on','start animation']],
+ ['On (lamp_on = 1)',['animate every 10 ms','KEY ping every 20 s','until next touch']],
+ ['lamp_turn_off()',['black frame + 5 ms','PA7 high: rail off','KEY double: boost off']]
+];
+$('modes').innerHTML=modes.map(([t,l],i)=>{const x=20+i*243;return `<rect class="b" x="${x}" y="30" width="192" height="102" rx="4"/>`+
+ `<text class="t m" x="${x+96}" y="56">${t}</text>`+
+ l.map((s,j)=>`<text class="m${i==3&&j==0?' rt':''}" x="${x+96}" y="${80+j*18}" style="font-size:12.5px${i==3&&j==0?';fill:var(--red)':''}">${s}</text>`).join('')}).join('');
+
+const keys=[
+ ['Turn boost on','mode 1, single press',[['lo',333,'333'],['hi',167,'']]],
+ ['Keep-alive ping','mode 4, every 20 s',[['lo',200,'200'],['hi',300,'']]],
+ ['Turn boost off','mode 0, double press',[['lo',200,'200'],['hi',50,''],['lo',200,'200'],['hi',50,'']]]
+];
+$('keys').innerHTML=keys.map(([n,w,s])=>`<div class="krow"><div><b>${n}</b><span>${w}</span></div><div class="track">${s.map(([c,ms,t])=>`<i class="${c}" style="width:${ms/5}%">${t}</i>`).join('')}</div></div>`).join('');
+
+const pins=[
+ ['PA5','BOOST','output, idle high, low = pressed','IP5306 KEY'],
+ ['PA6','RGB_LED','TIM3_CH1 PWM, DMA circular','WS2812 DIN'],
+ ['PA7','MOSFET_5V','output, low = LEDs on','SI2305 gate'],
+ ['PB1','TSWITCH','EXTI both edges, pull-down','TTP223 OUT'],
+ ['PA4','EMBEDDED_LED','output, starts high','on-board LED (unused)'],
+ ['PA9 / PA10','USART1','UART 9600 baud','debug serial (printf disabled)'],
+ ['PA13 / PA14','SWD','debug','programmer']
+];
+$('pins').innerHTML=pins.map(r=>`<tr>${r.map((c,i)=>`<td>${i<2?`<code>${c}</code>`:c}</td>`).join('')}</tr>`).join('');
+}
+</script>
+</body>
+</html>
