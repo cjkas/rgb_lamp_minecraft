@@ -101,19 +101,54 @@ volatile uint8_t touch_pending = 0; // 1 = a touch is waiting to be handled
 volatile uint8_t lamp_on = 0;       // 1 = LED rail on and animating
 static uint32_t next_ping = 0;      // next IP5306 keep-alive press (uwTick)
 
-// "Press" the IP5306 button: KEY is active low
-static void ip5306_key_press(uint32_t ms) {
+// IP5306 KEY (active low). Separate presses closer together than this could
+// be merged by the IP5306 into a double press (= off). 1500 ms is known to
+// work on this board; 1100 ms is being tested.
+#define IP5306_KEY_GAP_MS 900
+static uint32_t last_key_release = 0;
+static uint8_t key_used = 0;
+
+static void ip5306_key_pulse(uint32_t ms) {
+    printf("[DEBUG-ip53] %lu KEY %lu ms\n", uwTick, ms);
     HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_RESET);
     HAL_Delay(ms);
     HAL_GPIO_WritePin(BOOST_GPIO_Port, BOOST_Pin, GPIO_PIN_SET);
+    last_key_release = uwTick;
+    key_used = 1;
+}
+
+// Wait until IP5306_KEY_GAP_MS has passed since the previous press
+static void ip5306_wait_gap(void) {
+    uint32_t since = uwTick - last_key_release;
+    if (key_used && since < IP5306_KEY_GAP_MS) {
+        HAL_Delay(IP5306_KEY_GAP_MS - since);
+    }
+}
+
+// Short press: turns the boost on, or keeps it on (resets the 32 s light-load timer)
+static void ip5306_single_press(uint32_t ms) {
+    ip5306_wait_gap();
+    ip5306_key_pulse(ms);
+}
+
+// Double press: turns the boost off
+static void ip5306_double_press(void) {
+    ip5306_wait_gap();
+    ip5306_key_pulse(200);
+    HAL_Delay(50);
+    ip5306_key_pulse(200);
 }
 
 static void lamp_turn_on(void) {
 	printf("lamp_turn_on begin\n");
+    ip5306_single_press(333);  // boost on, before any load is attached
+    HAL_Delay(300);            // let 5V settle before connecting the LEDs
     HAL_GPIO_WritePin(MOSFET_5V_GPIO_Port, MOSFET_5V_Pin, GPIO_PIN_RESET); // LED rail on
-    ip5306_key_press(333);                                                // single press: boost on
     lamp_on = 1;
-    next_ping = uwTick + 20000;
+    // Second short press as soon as it can't merge with the first: the IP5306
+    // sometimes ignores the first press, and this one then turns the boost on.
+    // If the first worked, it does no harm. Timed from the first press itself.
+    next_ping = last_key_release + IP5306_KEY_GAP_MS;
     ws2812_demos_tick(&ws2812, 1);
 	printf("lamp_turn_on end\n");
 }
@@ -124,9 +159,7 @@ static void lamp_turn_off(void) {
     zeroLedValues(&ws2812);
     HAL_Delay(5); // 8 LEDs * 30us + reset latch - DMA streams it in background
     HAL_GPIO_WritePin(MOSFET_5V_GPIO_Port, MOSFET_5V_Pin, GPIO_PIN_SET);  // LED rail off
-    ip5306_key_press(200);                                                // double press: boost off
-    HAL_Delay(50);
-    ip5306_key_press(200);
+    ip5306_double_press();                                                // boost off
     lamp_on = 0;
     HAL_Delay(200); // let the IP5306 settle before sleeping
 }
@@ -141,6 +174,10 @@ static void lamp_sleep(void) {
     if (!touch_pending) {
         HAL_PWR_EnterSTOPMode(PWR_LOWPOWERREGULATOR_ON, PWR_SLEEPENTRY_WFI);
         SystemClock_Config(); // STOP falls back to HSI 8 MHz: restore the 20 MHz PLL
+        // uwTick doesn't run in STOP, so the time since the last KEY press is
+        // unknown (usually long). Don't delay the turn-on press; the early
+        // retry press in lamp_turn_on() covers a press the IP5306 ignores.
+        key_used = 0;
     }
     HAL_ResumeTick();
     __enable_irq();
@@ -218,7 +255,7 @@ int main(void)
 
 	  // Lamp on: keep the IP5306 awake and run the animation
 	  if (uwTick >= next_ping) {
-	      ip5306_key_press(200);
+	      ip5306_single_press(200);
 //	      printf("ping\n");
 	      next_ping = uwTick + 20000;
 	  }

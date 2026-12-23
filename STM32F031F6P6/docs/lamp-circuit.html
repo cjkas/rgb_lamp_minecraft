@@ -175,6 +175,7 @@ a{color:var(--red)}
 <p>The IP5306 has no enable pin, so the STM32 "presses" its button by pulling PA5 low.</p>
 <div class="keys" id="keys"></div>
 <div class="scale" style="max-width:900px"><span>0 ms</span><span>250 ms</span><span>500 ms</span></div>
+<p>Separate presses are kept at least 1.5 s apart so the IP5306 can't merge them into a double press. The boost is started first and the LED rail is switched on 300 ms later, so the boost never starts into a load. The IP5306 sometimes ignores the first turn-on press (seen on the bench); the retry press 1.5 s later turns it on.</p>
 </div></section>
 
 <section class="band alt"><div class="in">
@@ -196,10 +197,11 @@ a{color:var(--red)}
 <section class="band"><div class="in">
 <h2>Things that will bite you again</h2>
 <ol class="notes">
-<li><b>While charging, the IP5306 ignores "off".</b> With USB connected its VOUT stays at 5V and the double press does nothing. That is why mode 0 first sends an all-black frame (<code>zeroLedValues</code> + 5 ms) before cutting the rail.</li>
+<li><b>While charging, the IP5306 ignores "off".</b> With USB connected its VOUT stays at 5V and the double press does nothing. That is why lamp_turn_off() first sends an all-black frame (<code>zeroLedValues</code> + 5 ms) before cutting the rail.</li>
 <li><b>WS2812s remember their last colour.</b> They stay lit as long as they have 5V, even when the STM32 stops sending data. Never rely on stopping the data line to turn them off.</li>
 <li><b>The SI2305 doesn't fully turn off from a 3.3V pin.</b> Its source sits at 5V, so PA7 high gives Vgs = −1.7V and it still conducts. On battery this hides behind the boost turning off; while charging the black LEDs still draw about 1 mA each from the charger. Fix below.</li>
-<li><b>The IP5306 switches itself off under light load.</b> Below about 45 mA for about 32 s it shuts the boost down, so mode 4 sends a 200 ms KEY ping every 20 s to keep it awake.</li>
+<li><b>The IP5306 sometimes ignores a KEY press.</b> The symptom is "lamp on" in the log but only about 1 V on the LED rail (leaking in through the data pin). The retry press 1.5 s after turn-on fixes it; don't remove it.</li>
+<li><b>The IP5306 switches itself off under light load.</b> Below about 45 mA for about 32 s it shuts the boost down, so while the lamp is on it sends a 200 ms KEY press every 20 s to keep it awake.</li>
 <li><b>After STOP mode the clock must be rebuilt.</b> STOP stops the PLL. <code>lamp_sleep()</code> calls <code>SystemClock_Config()</code> right after waking, otherwise the LED timing (and UART) would be wrong.</li>
 <li><b>Keep the touch interrupt tiny, and sleep atomically.</b> The old code changed modes and the clock inside the interrupt, and a touch in the 200 ms before sleep was lost (lamp stuck, <code>mode</code> at 1). Now the interrupt only sets a flag, and <code>lamp_sleep()</code> checks it with interrupts masked before entering STOP; a masked interrupt still wakes WFI.</li>
 <li><b>PA0–PA7 are not 5V tolerant.</b> Don't pull PA7 up to 5V to switch the MOSFET; use the transistor below.</li>
@@ -251,7 +253,7 @@ $('leds').innerHTML=Array.from({length:8},(_,i)=>`<rect class="led" x="${760+i*2
 
 const modes=[
  ['Sleep',['STOP mode','LED rail off','waits for touch']],
- ['lamp_turn_on()',['PA7 low: rail on','KEY 333 ms: boost on','start animation']],
+ ['lamp_turn_on()',['KEY 333 ms: boost on','300 ms, PA7 low: rail on','retry KEY at 1.5 s']],
  ['On (lamp_on = 1)',['animate every 10 ms','KEY ping every 20 s','until next touch']],
  ['lamp_turn_off()',['black frame + 5 ms','PA7 high: rail off','KEY double: boost off']]
 ];
@@ -260,9 +262,9 @@ $('modes').innerHTML=modes.map(([t,l],i)=>{const x=20+i*243;return `<rect class=
  l.map((s,j)=>`<text class="m${i==3&&j==0?' rt':''}" x="${x+96}" y="${80+j*18}" style="font-size:12.5px${i==3&&j==0?';fill:var(--red)':''}">${s}</text>`).join('')}).join('');
 
 const keys=[
- ['Turn boost on','mode 1, single press',[['lo',333,'333'],['hi',167,'']]],
- ['Keep-alive ping','mode 4, every 20 s',[['lo',200,'200'],['hi',300,'']]],
- ['Turn boost off','mode 0, double press',[['lo',200,'200'],['hi',50,''],['lo',200,'200'],['hi',50,'']]]
+ ['Turn boost on','lamp_turn_on(), single press',[['lo',333,'333'],['hi',167,'']]],
+ ['Retry, then keep-alive','1.5 s after turn-on, then every 20 s',[['lo',200,'200'],['hi',300,'']]],
+ ['Turn boost off','lamp_turn_off(), double press',[['lo',200,'200'],['hi',50,''],['lo',200,'200'],['hi',50,'']]]
 ];
 $('keys').innerHTML=keys.map(([n,w,s])=>`<div class="krow"><div><b>${n}</b><span>${w}</span></div><div class="track">${s.map(([c,ms,t])=>`<i class="${c}" style="width:${ms/5}%">${t}</i>`).join('')}</div></div>`).join('');
 
