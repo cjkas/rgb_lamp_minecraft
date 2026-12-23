@@ -201,7 +201,7 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-  HAL_DBGMCU_EnableDBGStopMode(); // [DEBUG-ttp1] keep SWD alive in STOP - REMOVE after debugging (raises sleep current)
+  // HAL_DBGMCU_EnableDBGStopMode(); // [DEBUG-ttp1] keep SWD alive in STOP - REMOVE after debugging (raises sleep current)
 
   /* USER CODE END Init */
 
